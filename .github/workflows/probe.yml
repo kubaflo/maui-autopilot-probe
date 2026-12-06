@@ -1,0 +1,24 @@
+name: autopilot-workload-probe
+on: push
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: dotnet/maui, ref: main, fetch-depth: 1 }
+      - name: Before (plain SDK, like Autopilot today)
+        continue-on-error: true
+        run: |
+          V=$(jq -r .tools.dotnet global.json); curl -fsSL https://dot.net/v1/dotnet-install.sh -o i.sh
+          bash i.sh --version "$V" --install-dir /tmp/plain --no-path
+          /tmp/plain/dotnet build src/Core/src/Core.csproj -f net12.0-android37.0 -v:q -nologo 2>&1 | grep -E "NETSDK1147|error|Build succeeded" | head -5
+      - name: Provision with the repo restore
+        run: |
+          df -h / | tail -1; START=$(date +%s)
+          ./build.sh -restore
+          echo "restore took $(( $(date +%s) - START ))s"; df -h / | tail -1
+          ./.dotnet/dotnet workload list
+      - name: After
+        run: |
+          ./.dotnet/dotnet build src/Core/src/Core.csproj -f net12.0-android37.0 -v:q -nologo 2>&1 | grep -E "NETSDK1147|error|warn.*NETSDK|Build succeeded|Time Elapsed" | head -10
