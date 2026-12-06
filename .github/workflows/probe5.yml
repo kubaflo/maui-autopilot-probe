@@ -1,0 +1,50 @@
+name: autopilot-workload-probe-5
+on: { push: {}, workflow_dispatch: {} }
+jobs:
+  exact-step:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: probe }
+      - uses: actions/checkout@v4
+        with: { repository: dotnet/maui, ref: main, fetch-depth: 1, path: pr }
+      - name: Install the repository's .NET SDK (unchanged step)
+        working-directory: pr
+        env: { BASE_REF: main }
+        run: |
+          set -euo pipefail
+          git fetch -q --depth 1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          mkdir -p /tmp/gh-aw/autopilot
+          VERSION="$(git show "refs/remotes/origin/${BASE_REF}:global.json" 2>/dev/null | jq -r '.tools.dotnet // empty' || true)"
+          DIR="${RUNNER_TOOL_CACHE}/maui-dotnet/x64/bin"
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version "${VERSION}" --install-dir "${DIR}" --no-path >/dev/null
+          "${DIR}/dotnet" --list-sdks; df -h / | tail -1
+      - name: Provision the Android workload (exact new step body)
+        working-directory: pr
+        continue-on-error: true
+        timeout-minutes: 30
+        env: { BASE_REF: main }
+        run: bash ../probe/provision.sh
+      - name: Block hosts the agent firewall does not allow
+        run: |
+          df -h / | tail -1
+          for h in services.gradle.org downloads.gradle.org plugins.gradle.org repo.maven.apache.org repo1.maven.org dl.google.com maven.google.com; do echo "0.0.0.0 $h" | sudo tee -a /etc/hosts >/dev/null; done
+          curl -sS -m 10 -o /dev/null https://dl.google.com/ && echo "NOT BLOCKED" || echo "blocked ok"
+          env | grep -E "^(JAVA_HOME|GRADLE_USER_HOME|XamarinBuildDownloadDir)="
+      - name: Agent-side builds in a fresh candidate worktree
+        working-directory: pr
+        continue-on-error: true
+        run: |
+          D="${RUNNER_TOOL_CACHE}/maui-dotnet/x64/bin"; export PATH="$D:$PATH"
+          git worktree add --detach /tmp/gh-aw/autopilot/sol HEAD >/dev/null 2>&1; cd /tmp/gh-aw/autopilot/sol
+          run() { local T=$(date +%s); echo "== $*"; "$@" -nologo -clp:ErrorsOnly 2>&1 | tail -12; echo "exit ${PIPESTATUS[0]} in $(( $(date +%s) - T ))s"; }
+          run dotnet build src/Core/src/Core.csproj -p:TargetFrameworks=net12.0-android37.0
+          run dotnet build src/Essentials/src/Essentials.csproj
+          run dotnet build Microsoft.Maui.BuildTasks.slnf
+          run dotnet build src/Controls/tests/DeviceTests/Controls.DeviceTests.csproj
+          run dotnet build src/Core/tests/DeviceTests/Core.DeviceTests.csproj
+          run dotnet build src/Controls/tests/SourceGen.UnitTests/SourceGen.UnitTests.csproj
+          T=$(date +%s); dotnet test --project src/Core/tests/UnitTests/Core.UnitTests.csproj 2>&1 | tail -6; echo "core unit tests exit ${PIPESTATUS[0]} in $(( $(date +%s) - T ))s"
+          df -h / | tail -1
