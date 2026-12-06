@@ -1,4 +1,4 @@
-name: autopilot-workload-probe-5
+name: autopilot-workload-probe-6
 on: { push: {}, workflow_dispatch: {} }
 jobs:
   exact-step:
@@ -40,7 +40,8 @@ jobs:
           D="${RUNNER_TOOL_CACHE}/maui-dotnet/x64/bin"; export PATH="$D:$PATH"
           git worktree add --detach /tmp/gh-aw/autopilot/sol HEAD >/dev/null 2>&1; cd /tmp/gh-aw/autopilot/sol
           run() { local T=$(date +%s); echo "== $*"; "$@" -nologo -clp:ErrorsOnly 2>&1 | tail -12; echo "exit ${PIPESTATUS[0]} in $(( $(date +%s) - T ))s"; }
-          run dotnet build src/Core/src/Core.csproj -p:TargetFrameworks=net12.0-android37.0
+          run dotnet build src/Core/src/Core.csproj -f net12.0-android37.0
+          run dotnet build src/Controls/src/Core/Controls.Core.csproj -f net12.0-android37.0
           run dotnet build src/Essentials/src/Essentials.csproj
           run dotnet build Microsoft.Maui.BuildTasks.slnf
           run dotnet build src/Controls/tests/DeviceTests/Controls.DeviceTests.csproj
@@ -48,3 +49,4 @@ jobs:
           run dotnet build src/Controls/tests/SourceGen.UnitTests/SourceGen.UnitTests.csproj
           T=$(date +%s); dotnet test --project src/Core/tests/UnitTests/Core.UnitTests.csproj 2>&1 | tail -6; echo "core unit tests exit ${PIPESTATUS[0]} in $(( $(date +%s) - T ))s"
           df -h / | tail -1
+          find artifacts -name "*.apk" | head -5; du -sh /tmp/gh-aw/autopilot/xbd-cache; df -h / | tail -1
