@@ -1,0 +1,57 @@
+name: autopilot-workload-probe-3
+on: { push: {}, workflow_dispatch: {} }
+jobs:
+  proposed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: dotnet/maui, ref: main, fetch-depth: 1 }
+      - name: SDK (current step)
+        env: { BASE_REF: main }
+        run: |
+          set -euo pipefail
+          git fetch -q --depth 1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          VERSION="$(git show "refs/remotes/origin/${BASE_REF}:global.json" | jq -r '.tools.dotnet // empty')"
+          DIR="${RUNNER_TOOL_CACHE}/maui-dotnet/x64/bin"
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --version "${VERSION}" --install-dir "${DIR}" --no-path >/dev/null
+          df -h / | tail -1
+      - name: Proposed workload provisioning
+        continue-on-error: true
+        env: { BASE_REF: main }
+        run: |
+          set -uo pipefail
+          T0=$(date +%s)
+          DIR="${RUNNER_TOOL_CACHE}/maui-dotnet/x64/bin"
+          PROVISION=/tmp/gh-aw/autopilot/provision
+          GRADLE_HOME_DIR=/tmp/gh-aw/autopilot/gradle-home
+          mkdir -p /tmp/gh-aw/autopilot "${GRADLE_HOME_DIR}"
+          if [ -n "${JAVA_HOME_21_X64:-}" ]; then echo "JAVA_HOME=${JAVA_HOME_21_X64}" >> "${GITHUB_ENV}"; export JAVA_HOME="${JAVA_HOME_21_X64}"; fi
+          echo "GRADLE_USER_HOME=${GRADLE_HOME_DIR}" >> "${GITHUB_ENV}"; export GRADLE_USER_HOME="${GRADLE_HOME_DIR}"
+          git worktree add --detach "${PROVISION}" "refs/remotes/origin/${BASE_REF}"
+          ( cd "${PROVISION}" && DOTNET_MULTILEVEL_LOOKUP=0 timeout 20m "${DIR}/dotnet" build src/DotNet/DotNet.csproj \
+              -p:InstallDotNet=false -p:DotNetDirectory="${DIR}/" -nodeReuse:false -v:minimal -nologo -clp:ErrorsOnly ) || echo "::warning::workloads failed"
+          ( cd "${PROVISION}/src/Core/AndroidNative" && timeout 10m ./gradlew --version --no-daemon ) || echo "::warning::gradle failed"
+          "${DIR}/dotnet" build-server shutdown >/dev/null 2>&1 || true
+          git worktree remove --force "${PROVISION}"
+          echo "Provisioning: $(( $(date +%s) - T0 ))s; dotnet $(du -sh "${DIR}" | cut -f1); gradle home $(du -sh "${GRADLE_HOME_DIR}" | cut -f1)"; df -h / | tail -1
+          "${DIR}/dotnet" workload list
+      - name: Block hosts the agent firewall does not allow
+        run: |
+          for h in services.gradle.org downloads.gradle.org plugins.gradle.org repo.maven.apache.org repo1.maven.org dl.google.com maven.google.com; do echo "0.0.0.0 $h" | sudo tee -a /etc/hosts >/dev/null; done
+          curl -sS -m 10 -o /dev/null https://services.gradle.org/ && echo "NOT BLOCKED" || echo "blocked ok"
+      - name: Core android37
+        continue-on-error: true
+        run: |
+          D="${RUNNER_TOOL_CACHE}/maui-dotnet/x64/bin"; T=$(date +%s); echo "JAVA_HOME=$JAVA_HOME GRADLE_USER_HOME=$GRADLE_USER_HOME"
+          "$D/dotnet" build src/Core/src/Core.csproj -p:TargetFrameworks=net12.0-android37.0 -nologo -clp:ErrorsOnly 2>&1 | tail -15
+          echo "exit ${PIPESTATUS[0]} in $(( $(date +%s) - T ))s"; df -h / | tail -1
+      - name: BuildTasks + Controls.DeviceTests (Linux TFMs)
+        continue-on-error: true
+        run: |
+          D="${RUNNER_TOOL_CACHE}/maui-dotnet/x64/bin"; T=$(date +%s)
+          "$D/dotnet" build Microsoft.Maui.BuildTasks.slnf -nologo -clp:ErrorsOnly 2>&1 | tail -10
+          echo "buildtasks exit ${PIPESTATUS[0]} in $(( $(date +%s) - T ))s"; T=$(date +%s)
+          "$D/dotnet" build src/Controls/tests/DeviceTests/Controls.DeviceTests.csproj -nologo -clp:ErrorsOnly 2>&1 | tail -15
+          echo "devicetests exit ${PIPESTATUS[0]} in $(( $(date +%s) - T ))s"; df -h / | tail -1
