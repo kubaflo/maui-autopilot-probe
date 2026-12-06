@@ -1,4 +1,4 @@
-name: autopilot-workload-probe-3
+name: autopilot-workload-probe-4
 on: { push: {}, workflow_dispatch: {} }
 jobs:
   proposed:
@@ -32,7 +32,10 @@ jobs:
           git worktree add --detach "${PROVISION}" "refs/remotes/origin/${BASE_REF}"
           ( cd "${PROVISION}" && DOTNET_MULTILEVEL_LOOKUP=0 timeout 20m "${DIR}/dotnet" build src/DotNet/DotNet.csproj \
               -p:InstallDotNet=false -p:DotNetDirectory="${DIR}/" -nodeReuse:false -v:minimal -nologo -clp:ErrorsOnly ) || echo "::warning::workloads failed"
-          ( cd "${PROVISION}/src/Core/AndroidNative" && timeout 10m ./gradlew --version --no-daemon ) || echo "::warning::gradle failed"
+          T1=$(date +%s); echo "workloads: $((T1-T0))s"
+          ( cd "${PROVISION}" && timeout 20m "${DIR}/dotnet" build src/Core/src/Core.csproj -p:TargetFrameworks=net12.0-android37.0 \
+              -nodeReuse:false -v:minimal -nologo -clp:ErrorsOnly ) || echo "::warning::gradle warm-up failed"
+          echo "gradle warm-up: $(( $(date +%s) - T1 ))s"
           "${DIR}/dotnet" build-server shutdown >/dev/null 2>&1 || true
           git worktree remove --force "${PROVISION}"
           echo "Provisioning: $(( $(date +%s) - T0 ))s; dotnet $(du -sh "${DIR}" | cut -f1); gradle home $(du -sh "${GRADLE_HOME_DIR}" | cut -f1)"; df -h / | tail -1
