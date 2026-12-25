@@ -1,52 +1,75 @@
-name: autopilot-workload-probe-6
-on: { push: {}, workflow_dispatch: {} }
+name: Android Shell focus capture
+on:
+  push:
+    branches: [capture-42372]
+permissions:
+  contents: read
+
 jobs:
-  exact-step:
-    runs-on: ubuntu-latest
-    timeout-minutes: 150
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
-      - uses: actions/checkout@v4
-        with: { path: probe }
-      - uses: actions/checkout@v4
-        with: { repository: dotnet/maui, ref: main, fetch-depth: 1, path: pr }
-      - name: Install the repository's .NET SDK (unchanged step)
-        working-directory: pr
-        env: { BASE_REF: main }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: dotnet/maui
+          ref: refs/pull/42372/head
+          persist-credentials: false
+          path: maui
+      - name: Install SDK and Android build tools
+        working-directory: maui
         run: |
           set -euo pipefail
-          git fetch -q --depth 1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-          mkdir -p /tmp/gh-aw/autopilot
-          VERSION="$(git show "refs/remotes/origin/${BASE_REF}:global.json" 2>/dev/null | jq -r '.tools.dotnet // empty' || true)"
-          DIR="${RUNNER_TOOL_CACHE}/maui-dotnet/x64/bin"
-          curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
-          bash /tmp/dotnet-install.sh --version "${VERSION}" --install-dir "${DIR}" --no-path >/dev/null
-          "${DIR}/dotnet" --list-sdks; df -h / | tail -1
-      - name: Provision the Android workload (exact new step body)
-        working-directory: pr
-        continue-on-error: true
-        timeout-minutes: 30
-        env: { BASE_REF: main }
-        run: bash ../probe/provision.sh
-      - name: Block hosts the agent firewall does not allow
+          git rev-parse HEAD | tee "$RUNNER_TEMP/captured-sha.txt"
+          git grep -q PreferDescendantFocus -- src/Controls/src/Core/Platform/Android/Extensions/ViewExtensions.cs
+          curl --fail --silent --show-error --location https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.100 --install-dir "$GITHUB_WORKSPACE/maui/.dotnet" --no-path
+          "$GITHUB_WORKSPACE/maui/.dotnet/dotnet" workload install android --skip-manifest-update
+          printf '%s\n' "$GITHUB_WORKSPACE/maui/.dotnet" >> "$GITHUB_PATH"
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
+      - name: Build the capture app against the checked-out MAUI source
+        working-directory: maui
         run: |
-          df -h / | tail -1
-          for h in services.gradle.org downloads.gradle.org plugins.gradle.org repo.maven.apache.org repo1.maven.org dl.google.com maven.google.com; do echo "0.0.0.0 $h" | sudo tee -a /etc/hosts >/dev/null; done
-          curl -sS -m 10 -o /dev/null https://dl.google.com/ && echo "NOT BLOCKED" || echo "blocked ok"
-          env | grep -E "^(JAVA_HOME|GRADLE_USER_HOME|XamarinBuildDownloadDir)="
-      - name: Agent-side builds in a fresh candidate worktree
-        working-directory: pr
-        continue-on-error: true
+          set -euo pipefail
+          sample=src/Controls/samples/Controls.Sample.Sandbox
+          cp ../probe/App.Capture.cs "$sample/App.xaml.cs"
+          dotnet build Microsoft.Maui.BuildTasks.slnf --verbosity quiet
+          dotnet build "$sample/Maui.Controls.Sample.Sandbox.csproj" -f net11.0-android \
+            -p:RuntimeIdentifier=android-x64 -p:EmbedAssembliesIntoApk=true -p:AndroidPackageFormats=apk --verbosity quiet
+          find artifacts/bin/Maui.Controls.Sample.Sandbox -name '*-Signed.apk' -print -quit > "$RUNNER_TEMP/apk-path.txt"
+          test -s "$RUNNER_TEMP/apk-path.txt"
+      - name: Boot bounded hosted Android emulator
+        working-directory: maui
         run: |
-          D="${RUNNER_TOOL_CACHE}/maui-dotnet/x64/bin"; export PATH="$D:$PATH"
-          git worktree add --detach /tmp/gh-aw/autopilot/sol HEAD >/dev/null 2>&1; cd /tmp/gh-aw/autopilot/sol
-          run() { local T=$(date +%s); echo "== $*"; "$@" -nologo -clp:ErrorsOnly 2>&1 | tail -12; echo "exit ${PIPESTATUS[0]} in $(( $(date +%s) - T ))s"; }
-          run dotnet build src/Core/src/Core.csproj -f net12.0-android37.0
-          run dotnet build src/Controls/src/Core/Controls.Core.csproj -f net12.0-android37.0
-          run dotnet build src/Essentials/src/Essentials.csproj
-          run dotnet build Microsoft.Maui.BuildTasks.slnf
-          run dotnet build src/Controls/tests/DeviceTests/Controls.DeviceTests.csproj
-          run dotnet build src/Core/tests/DeviceTests/Core.DeviceTests.csproj
-          run dotnet build src/Controls/tests/SourceGen.UnitTests/SourceGen.UnitTests.csproj
-          T=$(date +%s); dotnet test --project src/Core/tests/UnitTests/Core.UnitTests.csproj 2>&1 | tail -6; echo "core unit tests exit ${PIPESTATUS[0]} in $(( $(date +%s) - T ))s"
-          df -h / | tail -1
-          find artifacts -name "*.apk" | head -5; du -sh /tmp/gh-aw/autopilot/xbd-cache; df -h / | tail -1
+          set -euo pipefail
+          sudo chmod a+rw /dev/kvm
+          pwsh -NoProfile .github/skills/run-device-tests/scripts/Start-TestDevice.ps1 \
+            -Platform android -ApiVersion 35 -ResultsDirectory "$RUNNER_TEMP/focus-device" \
+            -DeviceDirectory "$RUNNER_TEMP/focus-avd"
+      - name: Record real Tab and Shift+Tab input
+        working-directory: maui
+        run: bash ../probe/capture.sh
+      - name: Stop job-owned Android emulator
+        if: always()
+        working-directory: maui
+        run: |
+          if test -f "$RUNNER_TEMP/focus-device/device.json"; then
+            pwsh -NoProfile .github/skills/run-device-tests/scripts/Stop-TestDevice.ps1 -ResultsDirectory "$RUNNER_TEMP/focus-device"
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: android-shell-focus
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/shell-focus.mp4
+            ${{ runner.temp }}/captured-sha.txt
+            ${{ runner.temp }}/focus-device/emulator.*.log
+            ${{ runner.temp }}/focus-*.xml
