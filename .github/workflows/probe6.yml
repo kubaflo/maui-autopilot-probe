@@ -1,7 +1,7 @@
-name: Android Shell focus capture
+name: Android Shell focus verification
 on:
   push:
-    branches: [capture-42372]
+    branches: [capture-42372, test-42372]
 permissions:
   contents: read
 
@@ -28,19 +28,22 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse HEAD | tee "$RUNNER_TEMP/captured-sha.txt"
-          git grep -q PreferDescendantFocus -- src/Controls/src/Core/Platform/Android/Extensions/ViewExtensions.cs
+          test "$(cat "$RUNNER_TEMP/captured-sha.txt")" = ef0d45292778c627df7e465def77c3c7f1ed8d88
           curl --fail --silent --show-error --location https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
           bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.100 --install-dir "$GITHUB_WORKSPACE/maui/.dotnet" --no-path
           "$GITHUB_WORKSPACE/maui/.dotnet/dotnet" workload install android --skip-manifest-update
           printf '%s\n' "$GITHUB_WORKSPACE/maui/.dotnet" >> "$GITHUB_PATH"
           sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+      - name: Build MAUI build tasks
+        working-directory: maui
+        run: dotnet build Microsoft.Maui.BuildTasks.slnf --verbosity quiet
       - name: Build the capture app against the checked-out MAUI source
+        if: github.ref_name == 'capture-42372'
         working-directory: maui
         run: |
           set -euo pipefail
           sample=src/Controls/samples/Controls.Sample.Sandbox
           cp ../probe/App.Capture.cs "$sample/App.xaml.cs"
-          dotnet build Microsoft.Maui.BuildTasks.slnf --verbosity quiet
           dotnet build "$sample/Maui.Controls.Sample.Sandbox.csproj" -f net11.0-android \
             -p:RuntimeIdentifier=android-x64 -p:EmbedAssembliesIntoApk=true -p:AndroidPackageFormats=apk --verbosity quiet
           find artifacts/bin/Maui.Controls.Sample.Sandbox -name '*-Signed.apk' -print -quit > "$RUNNER_TEMP/apk-path.txt"
@@ -54,8 +57,19 @@ jobs:
             -Platform android -ApiVersion 35 -ResultsDirectory "$RUNNER_TEMP/focus-device" \
             -DeviceDirectory "$RUNNER_TEMP/focus-avd"
       - name: Record real Tab and Shift+Tab input
+        if: github.ref_name == 'capture-42372'
         working-directory: maui
         run: bash ../probe/capture.sh
+      - name: Run the focus regressions in both Shell implementations
+        if: github.ref_name == 'test-42372'
+        working-directory: maui
+        shell: pwsh
+        run: |
+          $device = Get-Content (Join-Path $env:RUNNER_TEMP 'focus-device/device.json') -Raw | ConvertFrom-Json
+          & ./.github/skills/run-device-tests/scripts/Run-DeviceTests.ps1 -Project Controls -Platform android `
+            -DeviceUdid $device.Device -OutputDirectory (Join-Path $env:RUNNER_TEMP 'focus-tests') `
+            -IncludeClasses 'Microsoft.Maui.DeviceTests.ShellTests,Microsoft.Maui.DeviceTests.ShellHandlerTests_Shell' `
+            -IncludeMethods 'TabFocusSkipsShellPageContainers,TabFocusPreservesPagerFallbackAndReachesToolbarAction'
       - name: Stop job-owned Android emulator
         if: always()
         working-directory: maui
@@ -73,3 +87,5 @@ jobs:
             ${{ runner.temp }}/captured-sha.txt
             ${{ runner.temp }}/focus-device/emulator.*.log
             ${{ runner.temp }}/focus-*.xml
+            ${{ runner.temp }}/focus-tests/**/*.trx
+            ${{ runner.temp }}/focus-tests/**/*.log
