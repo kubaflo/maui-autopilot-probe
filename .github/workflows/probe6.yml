@@ -33,7 +33,7 @@ jobs:
           bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.100 --install-dir "$GITHUB_WORKSPACE/maui/.dotnet" --no-path
           "$GITHUB_WORKSPACE/maui/.dotnet/dotnet" workload install android --skip-manifest-update
           printf '%s\n' "$GITHUB_WORKSPACE/maui/.dotnet" >> "$GITHUB_PATH"
-          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
+          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
       - name: Build the capture app against the checked-out MAUI source
         working-directory: maui
         run: |
