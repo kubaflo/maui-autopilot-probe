@@ -28,10 +28,12 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse HEAD | tee "$RUNNER_TEMP/captured-sha.txt"
-          test "$(cat "$RUNNER_TEMP/captured-sha.txt")" = ef0d45292778c627df7e465def77c3c7f1ed8d88
+          test "$(cat "$RUNNER_TEMP/captured-sha.txt")" = 6f93c888c4b6a962587cdd3ad718b693931ead91
           curl --fail --silent --show-error --location https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
           bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.100 --install-dir "$GITHUB_WORKSPACE/maui/.dotnet" --no-path
-          "$GITHUB_WORKSPACE/maui/.dotnet/dotnet" workload install android --skip-manifest-update
+          RuntimeManifestPackageSource=https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet-public/nuget/v3/index.json \
+            "$GITHUB_WORKSPACE/maui/.dotnet/dotnet" build src/DotNet/DotNet.csproj \
+            -p:InstallDotNet=false -p:DotNetDirectory="$GITHUB_WORKSPACE/maui/.dotnet/" --verbosity quiet
           printf '%s\n' "$GITHUB_WORKSPACE/maui/.dotnet" >> "$GITHUB_PATH"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 'platforms;android-37.0' 'build-tools;36.0.0'
       - name: Build MAUI build tasks
