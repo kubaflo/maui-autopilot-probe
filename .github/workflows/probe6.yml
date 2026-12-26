@@ -33,7 +33,7 @@ jobs:
           bash "$RUNNER_TEMP/dotnet-install.sh" --version 11.0.100 --install-dir "$GITHUB_WORKSPACE/maui/.dotnet" --no-path
           "$GITHUB_WORKSPACE/maui/.dotnet/dotnet" workload install android --skip-manifest-update
           printf '%s\n' "$GITHUB_WORKSPACE/maui/.dotnet" >> "$GITHUB_PATH"
-          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 'platforms;android-37.0' 'build-tools;36.0.0'
       - name: Build MAUI build tasks
         working-directory: maui
         run: dotnet build Microsoft.Maui.BuildTasks.slnf --verbosity quiet
